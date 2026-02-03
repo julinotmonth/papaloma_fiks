@@ -39,6 +39,21 @@ const barangSchema = z.object({
 type BarangFormData = z.infer<typeof barangSchema>
 type KondisiBarang = 'baik' | 'rusak' | 'kadaluarsa'
 
+// Mapping kategori ke satuan yang umum digunakan
+const kategoriToSatuan: Record<string, string[]> = {
+  'Bumbu Dapur': ['gram', 'kg', 'ons', 'sachet', 'botol'],
+  'Daging & Unggas': ['kg', 'gram', 'ekor', 'potong'],
+  'Dairy & Telur': ['liter', 'ml', 'gram', 'kg', 'butir', 'pack'],
+  'Kering & Tepung': ['kg', 'gram', 'ons', 'pack', 'karung'],
+  'Minuman': ['liter', 'ml', 'botol', 'kaleng', 'gelas', 'pack'],
+  'Minyak & Saus': ['liter', 'ml', 'botol', 'kg', 'gram'],
+  'Sayuran': ['kg', 'gram', 'ikat', 'buah', 'potong'],
+  'Buah-buahan': ['kg', 'gram', 'buah', 'ikat', 'pack'],
+  'Seafood': ['kg', 'gram', 'ekor', 'pack'],
+  'Kue & Roti': ['buah', 'pack', 'box', 'loyang'],
+  'default': ['kg', 'gram', 'liter', 'ml', 'buah', 'pack', 'botol', 'kaleng']
+}
+
 export function BarangListPage() {
   const { 
     barang, 
@@ -64,6 +79,12 @@ export function BarangListPage() {
   const [viewingItem, setViewingItem] = useState<Barang | null>(null)
   const [deleteId, setDeleteId] = useState<number | null>(null)
   const [openDropdown, setOpenDropdown] = useState<number | null>(null)
+  const [showKategoriForm, setShowKategoriForm] = useState(false)
+  const [newKategoriName, setNewKategoriName] = useState('')
+  const [newKategoriDesc, setNewKategoriDesc] = useState('')
+  const [suggestedSatuan, setSuggestedSatuan] = useState<string[]>([])
+  const [customSatuan, setCustomSatuan] = useState('')
+  const [showCustomSatuan, setShowCustomSatuan] = useState(false)
 
   const itemsPerPage = 10
 
@@ -72,6 +93,7 @@ export function BarangListPage() {
     handleSubmit,
     reset,
     setValue,
+    watch,
     formState: { errors },
   } = useForm<BarangFormData>({
     resolver: zodResolver(barangSchema),
@@ -83,9 +105,32 @@ export function BarangListPage() {
     },
   })
 
+  const selectedKategoriId = watch('kategoriId')
+
   useEffect(() => {
     fetchKategori()
   }, [fetchKategori])
+
+  // Auto-suggest satuan berdasarkan kategori
+  useEffect(() => {
+    if (selectedKategoriId) {
+      const selectedKat = kategori.find(k => k.id === parseInt(selectedKategoriId))
+      if (selectedKat) {
+        const satuanList = kategoriToSatuan[selectedKat.name] || kategoriToSatuan['default']
+        setSuggestedSatuan(satuanList)
+        
+        // Auto-set satuan pertama jika form baru (bukan edit)
+        if (!editingItem) {
+          setValue('satuan', satuanList[0])
+          setShowCustomSatuan(false)
+          setCustomSatuan('')
+        }
+      }
+    } else {
+      setSuggestedSatuan(kategoriToSatuan['default'])
+    }
+  }, [selectedKategoriId, kategori, setValue, editingItem])
+
 
   useEffect(() => {
     const params: Record<string, unknown> = {
@@ -110,7 +155,19 @@ export function BarangListPage() {
     setEditingItem(item)
     setValue('name', item.name)
     setValue('kategoriId', String(item.kategori.id))
-    setValue('satuan', item.satuan)
+    
+    // Check if satuan is in suggested list
+    const satuanList = kategoriToSatuan[item.kategori.name] || kategoriToSatuan['default']
+    setSuggestedSatuan(satuanList)
+    
+    if (satuanList.includes(item.satuan)) {
+      setValue('satuan', item.satuan)
+      setShowCustomSatuan(false)
+    } else {
+      setValue('satuan', item.satuan)
+      setShowCustomSatuan(true)
+    }
+    
     setValue('stok', item.stok)
     setValue('stokMinimum', item.stokMinimum)
     setValue('hargaPerUnit', item.hargaPerUnit)
@@ -151,6 +208,9 @@ export function BarangListPage() {
   const closeForm = () => {
     setShowForm(false)
     setEditingItem(null)
+    setShowCustomSatuan(false)
+    setCustomSatuan('')
+    setSuggestedSatuan(kategoriToSatuan['default'])
     reset()
   }
 
@@ -158,6 +218,23 @@ export function BarangListPage() {
     if (deleteId) {
       await deleteBarang(deleteId)
       setDeleteId(null)
+    }
+  }
+
+  const handleAddKategori = async () => {
+    if (!newKategoriName.trim()) {
+      return
+    }
+
+    const success = await useInventoryStore.getState().addKategori({
+      name: newKategoriName,
+      description: newKategoriDesc || undefined,
+    })
+
+    if (success) {
+      setShowKategoriForm(false)
+      setNewKategoriName('')
+      setNewKategoriDesc('')
     }
   }
 
@@ -347,16 +424,68 @@ export function BarangListPage() {
 
                   <div>
                     <label className="label">Kategori</label>
-                    <select className={cn('input', errors.kategoriId && 'input-error')} {...register('kategoriId')}>
-                      <option value="">Pilih Kategori</option>
-                      {kategori.map((k) => (<option key={k.id} value={k.id}>{k.name}</option>))}
-                    </select>
+                    <div className="relative">
+                      <select className={cn('input', errors.kategoriId && 'input-error')} {...register('kategoriId')}>
+                        <option value="">Pilih Kategori</option>
+                        {kategori.map((k) => (<option key={k.id} value={k.id}>{k.name}</option>))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setShowKategoriForm(true)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 px-3 py-1 text-xs font-medium text-primary-600 hover:text-primary-700 hover:bg-primary-50 rounded-md transition-colors"
+                      >
+                        + Baru
+                      </button>
+                    </div>
                     {errors.kategoriId && <p className="mt-1 text-xs text-danger-500">{errors.kategoriId.message}</p>}
                   </div>
 
                   <div>
                     <label className="label">Satuan</label>
-                    <input type="text" className={cn('input', errors.satuan && 'input-error')} placeholder="kg, liter, butir, dll" {...register('satuan')} />
+                    {!showCustomSatuan ? (
+                      <div className="space-y-2">
+                        <select 
+                          className={cn('input', errors.satuan && 'input-error')} 
+                          {...register('satuan')}
+                          onChange={(e) => {
+                            if (e.target.value === '__custom__') {
+                              setShowCustomSatuan(true)
+                              setValue('satuan', '')
+                            }
+                          }}
+                        >
+                          {suggestedSatuan.map((satuan) => (
+                            <option key={satuan} value={satuan}>{satuan}</option>
+                          ))}
+                          <option value="__custom__">+ Satuan Lainnya</option>
+                        </select>
+                        <p className="text-xs text-slate-500">
+                          💡 Satuan disesuaikan dengan kategori yang dipilih
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex gap-2">
+                          <input 
+                            type="text" 
+                            className={cn('input flex-1', errors.satuan && 'input-error')} 
+                            placeholder="Masukkan satuan custom" 
+                            {...register('satuan')}
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowCustomSatuan(false)
+                              setValue('satuan', suggestedSatuan[0])
+                            }}
+                            className="px-3 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {errors.satuan && <p className="mt-1 text-xs text-danger-500">{errors.satuan.message}</p>}
                   </div>
 
@@ -448,6 +577,92 @@ export function BarangListPage() {
                 <div className="flex gap-3 pt-4">
                   <button onClick={() => { setViewingItem(null); openEditForm(viewingItem); }} className="flex-1 btn-secondary"><Pencil className="w-4 h-4" /> Edit</button>
                   <button onClick={() => setViewingItem(null)} className="flex-1 btn-primary">Tutup</button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Kategori Form Modal */}
+      <AnimatePresence>
+        {showKategoriForm && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }} 
+              animate={{ opacity: 1 }} 
+              exit={{ opacity: 0 }} 
+              className="absolute inset-0 bg-black/50 backdrop-blur-sm" 
+              onClick={() => {
+                setShowKategoriForm(false)
+                setNewKategoriName('')
+                setNewKategoriDesc('')
+              }} 
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }} 
+              animate={{ opacity: 1, scale: 1, y: 0 }} 
+              exit={{ opacity: 0, scale: 0.95, y: 20 }} 
+              className="relative bg-white dark:bg-slate-800 rounded-2xl shadow-xl w-full max-w-md p-6"
+            >
+              <div className="flex items-center justify-between mb-6">
+                <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Tambah Kategori Baru</h2>
+                <button 
+                  onClick={() => {
+                    setShowKategoriForm(false)
+                    setNewKategoriName('')
+                    setNewKategoriDesc('')
+                  }} 
+                  className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <label className="label">Nama Kategori <span className="text-danger-500">*</span></label>
+                  <input
+                    type="text"
+                    value={newKategoriName}
+                    onChange={(e) => setNewKategoriName(e.target.value)}
+                    className="input"
+                    placeholder="Contoh: Bumbu Dapur, Sayuran, dll"
+                    autoFocus
+                  />
+                </div>
+
+                <div>
+                  <label className="label">Deskripsi (Opsional)</label>
+                  <textarea
+                    value={newKategoriDesc}
+                    onChange={(e) => setNewKategoriDesc(e.target.value)}
+                    rows={3}
+                    className="input resize-none"
+                    placeholder="Deskripsi kategori..."
+                  />
+                </div>
+
+                <div className="flex gap-3 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowKategoriForm(false)
+                      setNewKategoriName('')
+                      setNewKategoriDesc('')
+                    }}
+                    className="flex-1 btn-secondary"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddKategori}
+                    disabled={!newKategoriName.trim() || isLoading}
+                    className="flex-1 btn-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Simpan Kategori'}
+                  </button>
                 </div>
               </div>
             </motion.div>
